@@ -1,0 +1,133 @@
+networks:
+  helicore:
+    name: helicore
+
+volumes:
+  database_data:
+  redis_data:
+
+services:
+  redis-database:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    ports:
+      - "${REDIS_EXTERNAL_PORT:-6380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - helicore
+
+  database:
+    image: postgres:16-alpine
+    volumes:
+      - database_data:/var/lib/postgresql/data
+    ports:
+      - "${DB_EXTERNAL_PORT:-5433}:5432"
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging:
+      options:
+        max-size: "200k"
+        max-file: "10"
+    networks:
+      - helicore
+
+  migrate:
+    build:
+      context: .
+      target: production
+    command: ["sh", "-c", "npx sequelize-cli db:migrate && npx sequelize-cli db:seed:all"]
+    env_file: .env
+    environment:
+      DB_HOST: database
+      DB_PORT: 5432
+    depends_on:
+      database:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - helicore
+
+  api:
+    build:
+      context: .
+      target: production
+    command: ["npm", "run", "start"]
+    ports:
+      - "${PORT:-3000}:3000"
+    env_file: .env
+    environment:
+      PORT: 3000
+      DB_HOST: database
+      DB_PORT: 5432
+      REDIS_HOST: redis-database
+      REDIS_PORT: 6379
+      RUN_WORKER: "false"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis-database:
+        condition: service_healthy
+    logging:
+      options:
+        max-size: "200k"
+        max-file: "10"
+    networks:
+      - helicore
+
+  worker:
+    build:
+      context: .
+      target: production
+    command: ["npm", "run", "worker"]
+    env_file: .env
+    environment:
+      DB_HOST: database
+      DB_PORT: 5432
+      REDIS_HOST: redis-database
+      REDIS_PORT: 6379
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis-database:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      options:
+        max-size: "200k"
+        max-file: "10"
+    networks:
+      - helicore
+
+  tests:
+    build:
+      context: .
+      target: builder
+    command: ["npm", "test"]
+    env_file: .env
+    environment:
+      DB_HOST: database
+      DB_PORT: 5432
+      REDIS_HOST: redis-database
+      REDIS_PORT: 6379
+    depends_on:
+      database:
+        condition: service_healthy
+      redis-database:
+        condition: service_healthy
+    profiles:
+      - test
+    networks:
+      - helicore
