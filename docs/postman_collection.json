@@ -1,0 +1,194 @@
+{
+  "info": {
+    "name": "Helicore Incident Monitoring API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "How to use:\n1. Start the API (make up) and run Health.\n2. Run List rules (fills ruleId).\n3. Run Ingest event 5 times for payment-service (threshold is 5 in 60 seconds). The 5th response contains incidentsCreated and fills incidentId.\n4. Run Get incident, Acknowledge incident, Resolve incident, Dashboard stats.\nExpected errors: sending the same eventId twice gives 409 EVENT_ALREADY_EXISTS, creating the same rule twice gives 409 RULE_ALREADY_EXISTS, acknowledging twice gives 409 INCIDENT_INVALID_STATE."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000/api"
+    },
+    {
+      "key": "incidentId",
+      "value": ""
+    },
+    {
+      "key": "ruleId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health"
+      }
+    },
+    {
+      "name": "Ingest event",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/events",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"eventId\": \"evt-{{$randomUUID}}\",\n  \"service\": \"payment-service\",\n  \"eventType\": \"PAYMENT_FAILURE\",\n  \"severity\": \"CRITICAL\",\n  \"message\": \"Payment gateway request failed\",\n  \"metadata\": { \"gateway\": \"example-gateway\" },\n  \"occurredAt\": \"{{$isoTimestamp}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "const created = body.data && body.data.incidentsCreated;",
+              "if (created && created.length) pm.collectionVariables.set(\"incidentId\", created[0]);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ingest event (same id again: 409 EVENT_ALREADY_EXISTS on the second send)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/events",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"eventId\": \"evt-10001\",\n  \"service\": \"payment-service\",\n  \"eventType\": \"PAYMENT_FAILURE\",\n  \"severity\": \"CRITICAL\",\n  \"message\": \"Payment gateway request failed\",\n  \"metadata\": { \"gateway\": \"example-gateway\" },\n  \"occurredAt\": \"2026-12-01T10:15:00.000Z\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Ingest invalid event (400)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/events",
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"service\": \"payment-service\" }"
+        }
+      }
+    },
+    {
+      "name": "List rules",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/rules"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "if (body.data && body.data.length) pm.collectionVariables.set(\"ruleId\", body.data[0].id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create rule",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/rules",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"service\": \"search-service\",\n  \"eventType\": \"TIMEOUT\",\n  \"thresholdCount\": 3,\n  \"windowSeconds\": 30,\n  \"severity\": \"HIGH\",\n  \"enabled\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "Update rule",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/rules/{{ruleId}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"thresholdCount\": 3, \"enabled\": true }"
+        }
+      }
+    },
+    {
+      "name": "List incidents",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/incidents?status=OPEN&limit=20&page=1"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "if (body.data && body.data.items && body.data.items.length) pm.collectionVariables.set(\"incidentId\", body.data.items[0].id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Get incident",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/incidents/{{incidentId}}"
+      }
+    },
+    {
+      "name": "Acknowledge incident",
+      "request": {
+        "method": "PATCH",
+        "url": "{{baseUrl}}/incidents/{{incidentId}}/acknowledge"
+      }
+    },
+    {
+      "name": "Resolve incident",
+      "request": {
+        "method": "PATCH",
+        "url": "{{baseUrl}}/incidents/{{incidentId}}/resolve"
+      }
+    },
+    {
+      "name": "Dashboard stats",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/dashboard/stats"
+      }
+    }
+  ]
+}
